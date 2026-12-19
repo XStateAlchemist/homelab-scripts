@@ -25,11 +25,12 @@ CTID=150 RAM=4096 LIBRARY_PATH=/tank/books INGEST_PATH=/tank/ingest \
 | `CORES` / `RAM` / `SWAP` / `DISK` | 2 / 2048 / 512 / 16 | RAM and swap in MB, disk in GB |
 | `BRIDGE` / `IP` / `GW` / `VLAN` | `vmbr0` / `dhcp` / – / – | `IP` takes CIDR, e.g. `192.168.1.50/24` |
 | `PORT` | `8083` | |
-| `ROOTFS_STORAGE` / `TMPL_STORAGE` | first active storage that fits | |
+| `ROOTFS_STORAGE` / `TMPL_STORAGE` | `local-lvm`/`local-zfs` if present, else the first active one / the first active one | |
 | `LIBRARY_PATH` / `INGEST_PATH` | – | Host directories to bind-mount (the script sets their owner to 101000) |
 | `NETWORK_SHARE_MODE` | `false` | Set to `true` for NFS/SMB libraries |
 | `CT_TZ` | host timezone | |
 | `YES` | – | Set to `1` to skip the confirmation prompt |
+| `KEEP_ON_FAIL` | – | Set to `1` to keep a failed CT for debugging (by default it is removed) |
 
 After the install:
 

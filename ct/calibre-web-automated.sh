@@ -31,7 +31,13 @@ IP="${IP:-dhcp}"              # or CIDR e.g. 192.168.1.50/24
 GW="${GW:-}"                  # required if IP is static
 VLAN="${VLAN:-}"
 PORT="${PORT:-8083}"
-ROOTFS_STORAGE="${ROOTFS_STORAGE:-$(pvesm status -content rootdir | awk 'NR>1 && $3=="active"{print $1; exit}')}"
+ARCH="$(dpkg --print-architecture)"   # amd64 / arm64 — template must match the host
+pick_rootfs() {
+  local all; all="$(pvesm status -content rootdir | awk 'NR>1 && $3=="active"{print $1}')"
+  for pref in local-lvm local-zfs; do grep -qx "$pref" <<<"$all" && { echo "$pref"; return; }; done
+  head -1 <<<"$all"
+}
+ROOTFS_STORAGE="${ROOTFS_STORAGE:-$(pick_rootfs)}"
 TMPL_STORAGE="${TMPL_STORAGE:-$(pvesm status -content vztmpl | awk 'NR>1 && $3=="active"{print $1; exit}')}"
 LIBRARY_PATH="${LIBRARY_PATH:-}"   # optional host dir to bind-mount as the Calibre library
 INGEST_PATH="${INGEST_PATH:-}"     # optional host dir to bind-mount as the ingest folder
@@ -69,9 +75,10 @@ fi
 # ---------- template ----------
 msg "Updating template list..."
 pveam update >/dev/null
-TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E '^debian-13-standard' | sort -V | tail -1 || true)"
-[[ -n "$TEMPLATE" ]] || TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E '^debian-12-standard' | sort -V | tail -1)"
-[[ -n "$TEMPLATE" ]] || die "Could not find a Debian template."
+find_tmpl() { pveam available --section system | awk '{print $2}' | grep -E "^debian-$1-standard_.*_${ARCH}\.tar" | sort -V | tail -1 || true; }
+TEMPLATE="$(find_tmpl 13)"
+[[ -n "$TEMPLATE" ]] || TEMPLATE="$(find_tmpl 12)"
+[[ -n "$TEMPLATE" ]] || die "Could not find a Debian template for $ARCH."
 if ! pveam list "$TMPL_STORAGE" | grep -q "$TEMPLATE"; then
   msg "Downloading $TEMPLATE..."
   pveam download "$TMPL_STORAGE" "$TEMPLATE" >/dev/null
@@ -96,6 +103,17 @@ pct create "$CTID" "$TMPL_STORAGE:vztmpl/$TEMPLATE" \
   --description "Calibre-Web Automated — http://<ip>:$PORT  (update: run 'update-cwa' inside the CT)" \
   >/dev/null
 
+# Remove the half-built CT if anything below fails (set KEEP_ON_FAIL=1 to keep it for debugging)
+cleanup() {
+  local rc=$?
+  if [[ $rc -ne 0 && "${KEEP_ON_FAIL:-}" != "1" ]]; then
+    warn "Install failed — removing CT $CTID (set KEEP_ON_FAIL=1 to keep it)."
+    pct stop "$CTID" &>/dev/null || true
+    pct destroy "$CTID" --purge &>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
 # Optional bind mounts. Unprivileged CT: container uid 1000 == host uid 101000.
 MPI=0
 add_mount() {
@@ -111,7 +129,7 @@ add_mount() {
 [[ -n "$INGEST_PATH"  ]] && add_mount "$INGEST_PATH"  /opt/cwa/ingest
 
 msg "Starting CT..."
-pct start "$CTID"
+pct start "$CTID" || die "CT failed to start. Debug with: KEEP_ON_FAIL=1 <script>, then 'pct start $CTID --debug'."
 
 msg "Waiting for network..."
 for i in {1..30}; do
